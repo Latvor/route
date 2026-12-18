@@ -10,7 +10,7 @@ name = "route"
 path = "src/main.rs"
 
 [dependencies]
-python-codepoints = { git = "https://github.com/nestharus/python-codepoints.git", rev = "a680585f76c52f97af623bccfc61fffb407a993d" }
+python-codepoints = { git = "https://github.com/Latvor/python-codepoints.git", rev = "615682722c2578af19974f71b6dba534f3d2d3c2" }
 serde_json = "=1.0.149"
 fancy-regex = "=0.17.0"
 

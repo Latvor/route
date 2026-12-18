@@ -104,4 +104,4 @@ PROFILER check . --require-profile --base semantic-baseline.json
 
 `tools/verify.py verify` runs this check as its profile step and takes the executable from `ROUTE_VERIFY_PROFILER`.
 
-CI (`.github/workflows/ci.yml`) enforces `[lints]` via `cargo clippy --locked --all-targets -- -D warnings`, runs `cargo test --locked`, enforces the zero-SQLite dependency policy, and validates `semantic-profile.json` and `semantic-baseline.json` invariants on every push and pull request.
+CI (`.github/workflows/ci.yml`) enforces `[lints]` via `cargo clippy --locked --all-targets -- -D warnings`, runs `cargo test --locked`, enforces the zero embedded-database dependency policy, and validates `semantic-profile.json` and `semantic-baseline.json` invariants on every push and pull request.

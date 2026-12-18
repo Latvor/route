@@ -70,9 +70,10 @@ dependencies = [
 [[package]]
 name = "python-codepoints"
 version = "0.1.0"
-source = "git+https://github.com/nestharus/python-codepoints.git?rev=a680585f76c52f97af623bccfc61fffb407a993d#a680585f76c52f97af623bccfc61fffb407a993d"
+source = "git+https://github.com/Latvor/python-codepoints.git?rev=615682722c2578af19974f71b6dba534f3d2d3c2#615682722c2578af19974f71b6dba534f3d2d3c2"
 dependencies = [
  "fancy-regex",
+ "regex-syntax",
 ]
 
 [[package]]
