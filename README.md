@@ -43,17 +43,15 @@ key order; values compare structurally. Prose output preserves line order.
 Text uses the reference platform's line endings, including CRLF on Windows.
 Integer extension fields retain arbitrary precision, including values beyond
 unsigned 64-bit and below signed 64-bit ranges.
-Manifest decoding uses the session Codec's ordered JSON parser. Numbers retain
+Manifest decoding uses Route's own ordered JSON parser. Numbers retain
 their source text, every object key remains data, and object key order survives
 projection. No serde_json arbitrary-precision feature or private tagged-number
-convention is used. The Codec is pinned to a published revision. A bounded
-container adapter preserves the reference's duplicate-key behavior (last value,
-first key position) and the former 127-container nesting allowance when the
-Codec's stricter container parser refuses those shapes. Scalar decoding still
-uses the shared Codec except for strings and Python non-finite float constants:
-a local adapter admits isolated UTF-16 surrogates and `NaN`/`Infinity`/`-Infinity`
-as Python does, without changing shared Codec admission. Both values and object
-keys retain those units. Unused fields cannot discard a family.
+convention is used. The parser preserves the reference's duplicate-key behavior
+(last value, first key position) and admits up to 127 nested containers.
+Literals and numbers follow strict JSON syntax. Strings and non-finite float
+constants follow Python: the parser admits isolated UTF-16 surrogates and
+`NaN`/`Infinity`/`-Infinity`. Both values and object keys retain those units.
+Unused fields cannot discard a family.
 JSON uses `ensure_ascii=False`; an emitted isolated surrogate fails strict UTF-8
 output with exit 1 and no stdout. Text has the same failure for rendered strings.
 Native stderr summarizes `UnicodeEncodeError` instead of Python's traceback;
@@ -73,8 +71,7 @@ including isolated surrogates. Equality, ordering and hashing use that sequence;
 observer-source sets therefore use Python code-point order. There is no implicit
 replacement-character analysis view. The optional UTF-8 view is available only
 for scalar strings. Windows paths preserve UTF-16 units, and path-suffix regex
-selection uses the shared checked code-point adapter. The strict Codec's own
-admission remains unchanged.
+selection uses the shared checked code-point adapter.
 
 Arguments and the optional index environment value enter through OS strings.
 On Windows, UTF-16 units become complete Python code-point strings; an explicitly
@@ -89,12 +86,11 @@ cargo clippy --locked --all-targets -- -D warnings
 ```
 
 This repository is the canonical owner of the `artifact-route` (`route`)
-implementation and routing contract. Machine launcher wrappers in
-`machine-tools` invoke an installed `route` executable and do not define an
-independent implementation; this repository builds the binary at
-`target/release/route` (with `.exe` on Windows) and does not switch or install
-an existing launcher itself. Source behavior is derived from `machine-tools`'s
-historical `route.py` at revision `29a234c3c5da37341c51cfff030b910055091924`.
+implementation and routing contract. Machine launcher wrappers invoke an
+installed `route` executable and do not define an independent implementation;
+this repository builds the binary at `target/release/route` (with `.exe` on
+Windows) and does not switch or install an existing launcher itself. Source
+behavior is derived from the historical Python reference `route.py`.
 
 ## Semantic Quality Controls
 

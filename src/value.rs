@@ -1,7 +1,6 @@
-//! Ergonomic values over the session Codec's ordered, exact-number JSON parser.
+//! Ergonomic values over an ordered, exact-number JSON parser.
 //! Object keys are always data; numbers carry only their parsed source text.
 pub use crate::pystring::PyString;
-use harness_session_codec::json::{self as codec, J};
 use std::{
     borrow::Cow,
     collections::BTreeSet,
@@ -128,20 +127,6 @@ impl<'a> IntoIterator for &'a Object {
     }
 }
 impl Value {
-    fn from_codec(v: &J) -> Self {
-        match v {
-            J::Null => Self::Null,
-            J::Bool(b) => Self::Bool(*b),
-            J::Num(n) => Self::Number(Number(n.clone())),
-            J::Str(s) => Self::String(s.clone().into()),
-            J::Arr(a) => Self::Array(a.iter().map(Self::from_codec).collect()),
-            J::Obj(o) => Self::Object(Object(
-                o.iter()
-                    .map(|(k, v)| (k.clone().into(), Self::from_codec(v)))
-                    .collect(),
-            )),
-        }
-    }
     pub fn get(&self, k: &str) -> Option<&Self> {
         self.as_object()?.get(k)
     }
@@ -291,9 +276,6 @@ impl Value {
     }
 }
 pub fn from_str(s: &str) -> Result<Value, String> {
-    if let Ok(value) = codec::parse_ordered(s) {
-        return Ok(Value::from_codec(&value));
-    }
     let mut parser = Containers { text: s, pos: 0 };
     let value = parser.value(0)?;
     parser.ws();
@@ -414,9 +396,66 @@ impl Containers<'_> {
                 if matches!(token, "NaN" | "Infinity" | "-Infinity") {
                     return Ok(Value::Number(Number(token.to_owned())));
                 }
-                codec::parse(token).map(|v| Value::from_codec(&v))
+                scalar(token)
             }
         }
+    }
+}
+/// A strict JSON literal or number filling the whole token.
+fn scalar(token: &str) -> Result<Value, String> {
+    let literal = |word: &str, value: Value| match token.strip_prefix(word) {
+        Some("") => Ok(value),
+        Some(_) => Err("trailing bytes".to_owned()),
+        None => Err("literal".to_owned()),
+    };
+    match token.as_bytes().first() {
+        None => Err("unexpected end".into()),
+        Some(b'n') => literal("null", Value::Null),
+        Some(b't') => literal("true", Value::Bool(true)),
+        Some(b'f') => literal("false", Value::Bool(false)),
+        Some(b'-' | b'0'..=b'9') => {
+            number_end(token.as_bytes()).map(|()| Value::Number(Number(token.to_owned())))
+        }
+        Some(_) => Err("invalid value".into()),
+    }
+}
+/// RFC 8259 number syntax: an optional minus, an integer without leading
+/// zeros, then an optional fraction and exponent.
+fn number_end(bytes: &[u8]) -> Result<(), String> {
+    let digits = |from: usize| {
+        from + bytes[from..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count()
+    };
+    let mut pos = usize::from(bytes.first() == Some(&b'-'));
+    pos = match bytes.get(pos) {
+        Some(b'0') => pos + 1,
+        Some(b'1'..=b'9') => digits(pos + 1),
+        _ => return Err("number".into()),
+    };
+    if bytes.get(pos) == Some(&b'.') {
+        let end = digits(pos + 1);
+        if end == pos + 1 {
+            return Err("fraction".into());
+        }
+        pos = end;
+    }
+    if matches!(bytes.get(pos), Some(b'e' | b'E')) {
+        pos += 1;
+        if matches!(bytes.get(pos), Some(b'+' | b'-')) {
+            pos += 1;
+        }
+        let end = digits(pos);
+        if end == pos {
+            return Err("exponent".into());
+        }
+        pos = end;
+    }
+    if pos == bytes.len() {
+        Ok(())
+    } else {
+        Err("trailing bytes".into())
     }
 }
 pub fn from_slice(s: &[u8]) -> Result<Value, String> {
@@ -596,6 +635,48 @@ mod tests {
         );
     }
     #[test]
+    fn scalar_tokens_keep_strict_json_admission() {
+        for token in [
+            "0", "-0", "7", "-12", "0.5", "-1.25", "1e5", "1E+5", "2e-3", "-0.0E0", "null", "true",
+            "false",
+        ] {
+            assert_eq!(from_str(token).unwrap().encode(), token);
+            let array = format!("[ {token} ,{token}]");
+            assert_eq!(
+                from_str(&array).unwrap().encode(),
+                format!("[{token},{token}]")
+            );
+        }
+        for (input, reason) in [
+            ("", "unexpected end"),
+            ("[1,]", "unexpected end"),
+            (r#"{"a":}"#, "unexpected end"),
+            ("01", "trailing bytes"),
+            ("-01", "trailing bytes"),
+            ("1.5.2", "trailing bytes"),
+            ("1e5e5", "trailing bytes"),
+            ("nullx", "trailing bytes"),
+            ("[true1]", "trailing bytes"),
+            ("-", "number"),
+            ("-x", "number"),
+            ("-NaN", "number"),
+            ("1.", "fraction"),
+            ("1.e5", "fraction"),
+            ("1e", "exponent"),
+            ("1e+", "exponent"),
+            ("[1E-]", "exponent"),
+            ("nul", "literal"),
+            ("True", "invalid value"),
+            ("+1", "invalid value"),
+            (".5", "invalid value"),
+            ("[inf]", "invalid value"),
+            ("\u{feff}1", "invalid value"),
+            ("1 2", "trailing bytes"),
+        ] {
+            assert_eq!(from_str(input), Err(reason.to_owned()), "{input}");
+        }
+    }
+    #[test]
     fn container_fallback_indexes_keys_like_object_insert() {
         let key_text = [r"\ud800", r"\udfff", r"�", r"😀", "k", "K", "", "n"];
         let decode = |text: &str| match from_str(&format!(r#""{text}""#)) {
@@ -627,10 +708,6 @@ mod tests {
             expected.insert(key, member);
         }
         let input = format!("{{{}}}", members.join(","));
-        assert!(
-            codec::parse_ordered(&input).is_err(),
-            "duplicates force the fallback"
-        );
         let expected = Value::Object(expected);
         let parsed = from_str(&input).unwrap();
         assert_eq!(parsed, expected);

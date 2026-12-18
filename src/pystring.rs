@@ -1,2 +1,2 @@
-//! Shared Python code-point strings; the Codec remains strict.
+//! Shared Python code-point strings, including isolated surrogates.
 pub use python_codepoints::PyString;
