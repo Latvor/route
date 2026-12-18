@@ -98,12 +98,14 @@ historical `route.py` at revision `29a234c3c5da37341c51cfff030b910055091924`.
 
 ## Semantic Quality Controls
 
-This repository tracks architectural layer boundaries, hotspot scores, circular dependency counts, lint suppression hygiene, and write-target isolation using [semantic-profiler](https://github.com/nestharus/semantic-profiler) via `semantic-profile.json` and `semantic-baseline.json`.
+This repository tracks architectural layer boundaries, hotspot scores, circular dependency counts, lint suppression hygiene, and write-target isolation with a semantic profiler via `semantic-profile.json` and `semantic-baseline.json`.
 
-To verify all declared architectural budgets and compare against the committed baseline:
+To verify all declared architectural budgets and compare against the committed baseline, run the profiler's `check` command from the repository root, where `PROFILER` is the semantic profiler executable:
 
-```sh
-semantic-profiler check . --require-profile --base semantic-baseline.json
+```text
+PROFILER check . --require-profile --base semantic-baseline.json
 ```
+
+`tools/verify.py verify` runs this check as its profile step and takes the executable from `ROUTE_VERIFY_PROFILER`.
 
 CI (`.github/workflows/ci.yml`) enforces `[lints]` via `cargo clippy --locked --all-targets -- -D warnings`, runs `cargo test --locked`, enforces the zero-SQLite dependency policy, and validates `semantic-profile.json` and `semantic-baseline.json` invariants on every push and pull request.
