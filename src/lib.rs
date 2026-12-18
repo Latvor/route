@@ -1,13 +1,14 @@
 //! Read-only family routing in manifest order.
+mod manifest_path;
 mod prose_table;
 pub mod pystring;
 pub mod value;
+use manifest_path::{admit_definition, clean, definition_path_end, resolve, slash};
 use std::{
     collections::BTreeSet,
     fs,
     io::Read,
-    path::{Component, Path, PathBuf},
-    sync::OnceLock,
+    path::{Path, PathBuf},
 };
 use value::{PyString, Value as V};
 
@@ -44,92 +45,6 @@ fn arr(v: &V) -> Vec<V> {
 }
 fn default(v: &V, k: &str, d: V) -> V {
     v.get(k).cloned().unwrap_or(d)
-}
-fn line_suffix_rx() -> &'static python_codepoints::regex::Regex {
-    static RX: OnceLock<python_codepoints::regex::Regex> = OnceLock::new();
-    RX.get_or_init(|| python_codepoints::regex::Regex::new(r":\d+$").expect("constant pattern"))
-}
-fn definition_path_end(path: &PyString) -> Result<usize> {
-    let end = path.find('#').unwrap_or(path.len());
-    Ok(line_suffix_rx()
-        .find(&path.slice(0..end))?
-        .map_or(end, |m| m.start))
-}
-fn clean(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            _ => out.push(part.as_os_str()),
-        }
-    }
-    out
-}
-fn has_drive_prefix(pts: &[u32]) -> bool {
-    pts.len() >= 2
-        && u8::try_from(pts[0]).is_ok_and(|b| b.is_ascii_alphabetic())
-        && pts[1] == u32::from(b':')
-}
-fn resolve(root: &Path, rel: &PyString) -> Result<PathBuf> {
-    if rel.points().contains(&0) {
-        return Err("family path contains embedded NUL".into());
-    }
-    let sliced = rel.slice(0..definition_path_end(rel)?);
-    let pts = sliced.points();
-    if pts.is_empty() {
-        return Ok(root.to_owned());
-    }
-    // Enforce platform-independent containment on both Windows and Unix/Linux:
-    // reject leading `/` or `\`, and reject ASCII drive prefixes (`X:...`) even on POSIX
-    // where `std::path::Path` treats `\` and `X:` as ordinary filename bytes.
-    if pts[0] == u32::from(b'/') || pts[0] == u32::from(b'\\') || has_drive_prefix(pts) {
-        return Err("family path must be relative to manifest root".into());
-    }
-    let normalized = sliced.slashes();
-    let rel_os = normalized.to_os();
-    let rel_path = Path::new(&rel_os);
-    if rel_path.is_absolute() {
-        return Err("family path must be relative to manifest root".into());
-    }
-    let mut segments = Vec::new();
-    for part in rel_path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::Normal(seg) => {
-                if has_drive_prefix(PyString::from_os(seg).points())
-                    || Path::new(seg)
-                        .components()
-                        .any(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
-                {
-                    return Err("family path must be relative to manifest root".into());
-                }
-                segments.push(seg);
-            }
-            Component::ParentDir => {
-                if segments.pop().is_none() {
-                    return Err("family path escapes manifest root".into());
-                }
-            }
-            Component::Prefix(_) | Component::RootDir => {
-                return Err("family path must be relative to manifest root".into());
-            }
-        }
-    }
-    let clean_root = clean(root);
-    let mut out = clean_root.clone();
-    for seg in segments {
-        out.push(seg);
-    }
-    if !out.starts_with(&clean_root) {
-        return Err("family path escapes manifest root".into());
-    }
-    Ok(out)
-}
-fn slash(p: &Path) -> PyString {
-    PyString::from_os(p.as_os_str()).slashes()
 }
 fn read_bounded(p: &Path) -> std::io::Result<Vec<u8>> {
     let file = fs::File::open(p)?;
@@ -174,9 +89,18 @@ fn read_prose(path: &Path, root: Option<&Path>) -> Result<Option<Vec<V>>> {
         Err(_) => Ok(None),
     }
 }
+/// List in manifest order. Extended JSON preserves numeric spelling, even bare
+/// NaN and Infinity and -Infinity. Keys are repo/id. Only absent repo inherits the index
+/// value. Null and zero give None and 0. Strings stay literal, scalar 1E2
+/// becomes 100.0, and containers retain compact JSON spelling even in limits.
+/// The last duplicate replaces the first in place.
+///
+/// Before filtering, both modes check paths for all usable IDs. Even on POSIX,
+/// both slash styles separate components and any ASCII drive prefix fails.
 pub fn route(typ: &str, layer: Option<&str>, index: &str, include_reference: bool) -> Result<V> {
     route_points(&typ.into(), layer, &index.into(), include_reference)
 }
+/// Like [`route`], with code-point strings for the type and index.
 pub fn route_points(
     typ: &PyString,
     layer: Option<&str>,
@@ -514,9 +438,16 @@ fn route_families(
         json!({"artifact_type":typ,"layer":layer,"index":index.clone().slashes(),"assemblers":assemblers,"observers":obs,"producers":producers,"packet_builders":packets,"limits":limits}),
     )
 }
-/// Read the selected route afresh and authorize only an active observer on a
-/// route with unique family IDs and no manifest or hand-off limits. The
-/// selected observer must declare a definition path.
+/// Select an active observer by exact [`route`] key. Duplicate IDs, limits,
+/// ineligibility and invalid definitions fail before receipt validation.
+/// Require a strict OS-normalized descendant, rejecting Windows root/device
+/// aliases and detected link escapes. A missing file is allowed. A suffix like
+/// `:12#s` becomes `definition_selector`. Selection proves no read or delivery.
+///
+/// Bare NaN, Infinity or -Infinity nested anywhere in the selected v1 receipt
+/// cause an error (CLI exit 2, empty stdout). Strings, unselected data and
+/// valid numbers like 1e400 are exempt. Projected lone surrogates take
+/// precedence during CLI encoding (UnicodeEncodeError, exit 1).
 pub fn dispatch_observer(
     typ: &PyString,
     layer: Option<&str>,
@@ -559,65 +490,16 @@ pub fn dispatch_observer(
     if end < definition.len() {
         observer["definition_selector"] = json!(definition.slice(end..definition.len()));
     }
-    Ok(json!({
+    let receipt = json!({
         "schema": "artifact-route/observer-dispatch/v1",
         "completion": "complete",
         "artifact_type": typ,
         "layer": layer,
         "index": route["index"],
         "observer": observer,
-    }))
+    });
+    receipt.into_dispatch_receipt()
 }
-const LINK_ESCAPE: &str = "family path escapes manifest root via symlink";
-/// Admit a dispatch definition only when it stays strictly inside the
-/// OS-normalized manifest root (not equal to the root and not escaping via
-/// drive segments, Win32 root/device aliases, symlinks, or junctions). A
-/// definition file that does not exist yet stays admissible.
-fn admit_definition(root: &Path, definition: &PyString) -> Result<()> {
-    let mut prefix = clean(root);
-    let resolved = resolve(root, definition)?;
-    let Ok(below) = resolved.strip_prefix(&prefix) else {
-        return Err("family path escapes manifest root".into());
-    };
-    if below.as_os_str().is_empty() {
-        return Err("selected observer has no definition path".into());
-    }
-    let abs_root = std::path::absolute(&prefix).map_err(|e| e.to_string())?;
-    let abs_resolved = std::path::absolute(&resolved).map_err(|e| e.to_string())?;
-    if abs_resolved == abs_root {
-        return Err("selected observer has no definition path".into());
-    }
-    if !abs_resolved.starts_with(&abs_root) {
-        return Err("family path escapes manifest root".into());
-    }
-    let canon_root = existing_canonical(&prefix)?;
-    for segment in below.components() {
-        prefix.push(segment);
-        let abs_prefix = std::path::absolute(&prefix).map_err(|e| e.to_string())?;
-        if !abs_prefix.starts_with(&abs_root) {
-            return Err("family path escapes manifest root".into());
-        }
-        if let Some(ref canon_root) = canon_root
-            && existing_canonical(&prefix)?.is_some_and(|canon| !canon.starts_with(canon_root))
-        {
-            return Err(LINK_ESCAPE.into());
-        }
-    }
-    Ok(())
-}
-/// Canonicalize an existing entry; `None` when nothing exists there. A link
-/// whose target cannot be canonicalized is refused.
-fn existing_canonical(path: &Path) -> Result<Option<PathBuf>> {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return Ok(None);
-    };
-    match fs::canonicalize(path) {
-        Ok(canon) => Ok(Some(canon)),
-        Err(_) if meta.file_type().is_symlink() => Err(LINK_ESCAPE.into()),
-        Err(_) => Ok(None),
-    }
-}
-
 pub fn text(r: &V) -> PyString {
     let f = PyString::format;
     let mut out = vec![f(

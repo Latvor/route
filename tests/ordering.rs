@@ -1,7 +1,8 @@
+mod support;
+
 #[test]
 fn observer_sources_use_python_code_point_order() {
-    let root =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-fixtures/ordering");
+    let root = support::fixture_root().join("test-fixtures/ordering");
     std::fs::create_dir_all(&root).unwrap();
     let index = root.join("index.json");
     std::fs::write(&index, r#"{"manifests":[{"path":"manifest.json"}]}"#).unwrap();

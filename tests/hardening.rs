@@ -1,5 +1,7 @@
 //! Security, bounded-read, and regex-parity regressions for artifact-route.
-use artifact_route::{prose, route, MAX_FILE_BYTES};
+mod support;
+
+use artifact_route::{MAX_FILE_BYTES, prose, route};
 use std::{
     fs,
     path::PathBuf,
@@ -14,8 +16,8 @@ impl Fixture {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target/test-fixtures/hardening")
+        let path = support::fixture_root()
+            .join("test-fixtures/hardening")
             .join(format!(
                 "{}-{time}-{}",
                 std::process::id(),
@@ -25,7 +27,10 @@ impl Fixture {
         Self(path)
     }
 
-    fn route_manifest(&self, manifest: &str) -> artifact_route::Result<artifact_route::value::Value> {
+    fn route_manifest(
+        &self,
+        manifest: &str,
+    ) -> artifact_route::Result<artifact_route::value::Value> {
         fs::write(
             self.0.join("index.json"),
             r#"{"manifests":[{"path":"manifest.json"}]}"#,
@@ -120,7 +125,10 @@ fn resolve_accepts_in_root_relative_paths_and_strips_line_and_fragment() {
     .to_string();
     let result = fixture.route_manifest(&manifest).unwrap();
     let path = result["assemblers"][0]["path"].as_str().unwrap();
-    assert!(path.ends_with("/sub/def.md"), "unexpected resolved path: {path}");
+    assert!(
+        path.ends_with("/sub/def.md"),
+        "unexpected resolved path: {path}"
+    );
     let observers = result["assemblers"][0]["hand_offs"][0]["observers"]
         .as_array()
         .unwrap();
@@ -163,7 +171,10 @@ fn load_and_read_prose_refuse_files_exceeding_16_mib() {
     })
     .to_string();
     let err = fixture.route_manifest(&manifest).unwrap_err();
-    assert!(err.contains("exceeds"), "expected prose size refusal, got: {err}");
+    assert!(
+        err.contains("exceeds"),
+        "expected prose size refusal, got: {err}"
+    );
     // Public prose() wrapper returns None for refused oversized files without OOM.
     assert!(prose(&big_prose).is_none());
 }

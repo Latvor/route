@@ -1,7 +1,9 @@
+mod support;
+
 #[test]
 fn sixty_four_scalar_path_does_not_panic() {
-    use std::{path::PathBuf, process::Command};
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scalar-path-fixture");
+    use std::process::Command;
+    let root = support::fixture_root().join("scalar-path-fixture");
     std::fs::create_dir_all(&root).unwrap();
     let path: String = (0..64)
         .map(|n| char::from_u32(0xf0000 + n * 2048).unwrap())

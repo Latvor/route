@@ -206,6 +206,26 @@ impl Value {
     pub fn is_array(&self) -> bool {
         matches!(self, Self::Array(_))
     }
+    pub(crate) fn into_dispatch_receipt(self) -> Result<Self, String> {
+        if !self.has_nonfinite_constant() {
+            return Ok(self);
+        }
+        // Preserve the CLI's UTF-8 error when both faults are projected.
+        if self.has_lone() {
+            return Err("UnicodeEncodeError: utf-8 cannot encode isolated surrogate".into());
+        }
+        Err("non-finite number in observer dispatch receipt".into())
+    }
+
+    // Match source tokens: a valid JSON exponent can overflow f64.
+    fn has_nonfinite_constant(&self) -> bool {
+        match self {
+            Self::Number(n) => matches!(n.0.as_str(), "NaN" | "Infinity" | "-Infinity"),
+            Self::Array(items) => items.iter().any(Self::has_nonfinite_constant),
+            Self::Object(fields) => fields.iter().any(|(_, v)| v.has_nonfinite_constant()),
+            _ => false,
+        }
+    }
     pub fn has_lone(&self) -> bool {
         match self {
             Self::String(s) => s.has_lone(),

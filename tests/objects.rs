@@ -1,7 +1,9 @@
+mod support;
+
 use std::process::Command;
 fn witness(marker: &str, case: &str) {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target/test-fixtures/objects")
+    let root = support::fixture_root()
+        .join("test-fixtures/objects")
         .join(case);
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(

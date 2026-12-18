@@ -1,7 +1,9 @@
+mod support;
+
 use std::process::Command;
 #[test]
 fn configured_empty_index_is_a_routing_result() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-fixtures/empty");
+    let root = support::fixture_root().join("test-fixtures/empty");
     std::fs::create_dir_all(&root).unwrap();
     let index = root.join("index.json");
     std::fs::write(&index, "{\"manifests\":[]}").unwrap();
@@ -37,8 +39,8 @@ fn nonobject_family_returns_library_and_cli_error() {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target/test-fixtures/nonobject-family")
+        let root = support::fixture_root()
+            .join("test-fixtures/nonobject-family")
             .join(format!("{}-{unique}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let index = root.join("index.json");
@@ -75,8 +77,7 @@ fn nonobject_family_returns_library_and_cli_error() {
 
 #[test]
 fn boolean_flags_reject_inline_values() {
-    let root =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-fixtures/bool-flags");
+    let root = support::fixture_root().join("test-fixtures/bool-flags");
     std::fs::create_dir_all(&root).unwrap();
     let index = root.join("index.json");
     std::fs::write(&index, r#"{"manifests":[]}"#).unwrap();
@@ -126,8 +127,8 @@ fn malformed_index_root_or_manifests_returns_error() {
             "index manifests must be array",
         ),
     ] {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target/test-fixtures/bad-index")
+        let root = support::fixture_root()
+            .join("test-fixtures/bad-index")
             .join(name);
         std::fs::create_dir_all(&root).unwrap();
         let index = root.join("index.json");
@@ -143,8 +144,7 @@ fn malformed_index_root_or_manifests_returns_error() {
 #[cfg(windows)]
 #[test]
 fn embedded_crlf_is_not_doubled_on_windows() {
-    let root =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-fixtures/crlf-text");
+    let root = support::fixture_root().join("test-fixtures/crlf-text");
     std::fs::create_dir_all(&root).unwrap();
     let index = root.join("index.json");
     std::fs::write(&index, r#"{"manifests":[{"path":"manifest.json"}]}"#).unwrap();
@@ -158,11 +158,7 @@ fn embedded_crlf_is_not_doubled_on_windows() {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let out = cmd
-        .args(["image", "--index"])
-        .arg(&index)
-        .output()
-        .unwrap();
+    let out = cmd.args(["image", "--index"]).arg(&index).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains("line1\r\nline2"), "stdout: {stdout:?}");

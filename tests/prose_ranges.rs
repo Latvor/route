@@ -1,5 +1,7 @@
 //! Prose range identity, row-budget and discovery-diagnostic regressions.
 //! Authored fixture files remain under target for failure diagnosis.
+mod support;
+
 use artifact_route::{prose, route, value::Value as V};
 use std::{
     fs,
@@ -15,8 +17,8 @@ impl Fixture {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target/test-fixtures/prose_ranges")
+        let path = support::fixture_root()
+            .join("test-fixtures/prose_ranges")
             .join(format!(
                 "{}-{time}-{}",
                 std::process::id(),

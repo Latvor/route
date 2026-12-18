@@ -1,3 +1,5 @@
+mod support;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -9,8 +11,8 @@ impl Fixture {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target/test-fixtures/handoffs")
+        let root = support::fixture_root()
+            .join("test-fixtures/handoffs")
             .join(format!("{}-{unique}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
@@ -32,11 +34,24 @@ impl Fixture {
         self.0.join("index.json")
     }
 
+    fn receipt(&self, id: &str) -> artifact_route::Result<artifact_route::value::Value> {
+        artifact_route::dispatch_observer(
+            &"image".into(),
+            None,
+            &self.index().to_str().unwrap().into(),
+            &id.into(),
+        )
+    }
+
     fn route(&self) -> artifact_route::Result<artifact_route::value::Value> {
         artifact_route::route("image", None, self.index().to_str().unwrap(), false)
     }
 
     fn dispatch(&self, id: &str) -> std::process::Output {
+        self.run(&["--dispatch-observer", id])
+    }
+
+    fn run(&self, args: &[&str]) -> std::process::Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_route"));
         #[cfg(windows)]
         {
@@ -46,7 +61,7 @@ impl Fixture {
         command
             .args(["image", "--index"])
             .arg(self.index())
-            .args(["--dispatch-observer", id])
+            .args(args)
             .output()
             .unwrap()
     }
@@ -440,6 +455,7 @@ fn numeric_repo_family_keys_match_python_decoded_str_identity() {
     assert_eq!(obs.len(), 1, "{merged:?}");
     assert_eq!(obs[0]["id"], "1.0/obs");
     assert_eq!(obs[0]["name"], "second");
+    check_dispatch(&fixture, "1.0/obs", Some((2, "duplicate family ID")));
 }
 
 #[cfg(windows)]
@@ -519,5 +535,146 @@ fn dispatch_refuses_definitions_that_escape_the_manifest_root_through_a_link() {
     for path in ["missing.md", "real/def.md", "absent/def.md"] {
         write_candidate(&fixture, "defs", path);
         assert_dispatch(&fixture, path, None);
+    }
+}
+
+fn check_dispatch(fixture: &Fixture, id: &str, refusal: Option<(i32, &str)>) {
+    let result = fixture.receipt(id);
+    for args in [
+        &["--dispatch-observer", id][..],
+        &["--json", "--dispatch-observer", id],
+    ] {
+        let output = fixture.run(args);
+        if let Some((code, reason)) = refusal {
+            assert!(result.as_ref().unwrap_err().contains(reason), "{result:?}");
+            assert_eq!(output.status.code(), Some(code), "{output:?}");
+            assert!(output.stdout.is_empty());
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains(reason),
+                "{output:?}"
+            );
+        } else {
+            let receipt = result.as_ref().unwrap();
+            assert_eq!(receipt["completion"], "complete");
+            assert_eq!(receipt["observer"]["id"], id);
+            assert!(
+                output.status.success() && output.stderr.is_empty(),
+                "{output:?}"
+            );
+            assert_eq!(
+                String::from_utf8(output.stdout)
+                    .unwrap()
+                    .replace("\r\n", "\n"),
+                format!("{}\n", receipt.pretty(false))
+            );
+        }
+    }
+}
+
+#[test]
+fn dispatch_checks_only_projected_number_tokens_at_any_depth() {
+    let fixture = Fixture::new("null");
+    let write = |fields: &str| {
+        std::fs::write(fixture.0.join("manifest.json"), format!(
+            r#"{{"repo":"r","families":[{{"id":"obs","kind":"observer","artifact_types":["image"],"path":"o.md",{fields}}},{{"id":"other","kind":"observer","artifact_types":["image"],"path":"other.md"}}]}}"#
+        )).unwrap();
+    };
+    for token in ["NaN", "Infinity", "-Infinity"] {
+        for fields in [
+            format!(r#""name":{token}"#),
+            format!(r#""assembler":{{"items":[{token}]}}"#),
+        ] {
+            write(&fields);
+            assert!(fixture.route().unwrap().pretty(false).contains(token));
+            check_dispatch(&fixture, "r/obs", Some((2, "non-finite number")));
+            check_dispatch(&fixture, "r/other", None);
+        }
+    }
+    write(
+        r#""name":"NaN","assembler":{"Infinity":["-Infinity",1e400,18446744073709551616]},"unused":"\ud800""#,
+    );
+    check_dispatch(&fixture, "r/obs", None);
+    let text = fixture.receipt("r/obs").unwrap().pretty(false);
+    for token in ["1e400", "18446744073709551616"] {
+        assert!(text.contains(token));
+    }
+}
+
+#[test]
+fn nominated_constants_preserve_earlier_refusals_and_other_nominations() {
+    let fixture = Fixture::new("null");
+    for (fields, extra, reason) in [
+        (r#""path":"o.md:12#s""#, "", "non-finite number"),
+        (r#""name":"no path""#, "", "no definition path"),
+        (r#""path":"o.md","status":"inactive""#, "", "not eligible"),
+        (
+            r#""path":"o.md""#,
+            r#",{"id":"obs"}"#,
+            "duplicate family ID",
+        ),
+        (r#""path":"o.md""#, r#",{}"#, "incomplete route"),
+        (r#""path":"o.md","name":"\ud800""#, "", "UnicodeEncodeError"),
+    ] {
+        std::fs::write(fixture.0.join("manifest.json"),format!(
+            r#"{{"repo":"r","families":[{{"id":"a","kind":"assembler","artifact_types":["image"],"hand_offs":[{{"observers":["r/obs"],"interim":{{"v":[-Infinity]}}}},{{"observers":["r/other"],"interim":"ok"}}]}},{{"id":"obs","kind":"observer",{fields}}},{{"id":"other","kind":"observer","path":"other.md"}}{extra}]}}"#
+        )).unwrap();
+        let code = if reason == "UnicodeEncodeError" { 1 } else { 2 };
+        check_dispatch(&fixture, "r/obs", Some((code, reason)));
+        if extra.is_empty() {
+            check_dispatch(&fixture, "r/other", None);
+        }
+    }
+}
+
+#[test]
+fn container_repo_keys_keep_number_spelling_and_scalar_overrides() {
+    let fixture = Fixture::new("null");
+    std::fs::write(fixture.0.join("manifest.json"),
+        r#"{"repo":"r","families":[{"id":"asm","kind":"assembler","artifact_types":["image"],"hand_offs":[{"interim":{"a":[1,2]}}]}]}"#).unwrap();
+    assert_eq!(
+        fixture.route().unwrap()["limits"][0],
+        r#"r/asm: hand-off '{"a":[1,2]}' names neither observers nor a judge"#
+    );
+    let mut manifests = Vec::new();
+    let cases = [
+        ("[1E2]", "[1E2]"),
+        ("[100.0]", "[100.0]"),
+        (r#""1E2""#, "1E2"),
+        ("null", "None"),
+        ("0", "0"),
+    ];
+    for (i, (repo, _)) in cases.iter().enumerate() {
+        std::fs::write(fixture.0.join(format!("{i}.json")),format!(
+            r#"{{"repo":{repo},"families":[{{"id":"obs","name":"row{i}","kind":"observer","artifact_types":["image"],"path":"o.md"}}]}}"#
+        )).unwrap();
+        manifests.push(serde_json::json!({"repo":"fallback","path":format!("{i}.json")}));
+    }
+    std::fs::write(
+        fixture.index(),
+        serde_json::json!({"manifests":manifests}).to_string(),
+    )
+    .unwrap();
+    let listing = fixture.route().unwrap();
+    for (i, (_, key)) in cases.iter().enumerate() {
+        let id = format!("{key}/obs");
+        assert_eq!(listing["observers"][i]["id"], id.as_str());
+        let receipt = fixture.receipt(&id).unwrap();
+        assert_eq!(receipt["observer"]["name"], format!("row{i}").as_str());
+    }
+}
+
+#[test]
+fn drive_components_fail_before_family_filtering() {
+    let fixture = Fixture::new("null");
+    for path in ["X:o.md", "sub/X:o.md", r"sub\X:o.md"] {
+        for (selected, other) in [(path, "other.md"), ("o.md", path)] {
+            let manifest = serde_json::json!({"repo":"r","families":[
+                {"id":"obs","kind":"observer","artifact_types":["image"],"path":selected},
+                {"id":"other","kind":"observer","artifact_types":["text"],"path":other}
+            ]});
+            std::fs::write(fixture.0.join("manifest.json"), manifest.to_string()).unwrap();
+            assert!(fixture.route().unwrap_err().contains("must be relative"));
+            check_dispatch(&fixture, "r/obs", Some((2, "must be relative")));
+        }
     }
 }

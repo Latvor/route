@@ -1,8 +1,8 @@
+mod support;
+
 use std::process::Command;
 fn extension_roundtrip(number: &str, case: &str) {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target/test-fixtures")
-        .join(case);
+    let root = support::fixture_root().join("test-fixtures").join(case);
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(
         root.join("index.json"),

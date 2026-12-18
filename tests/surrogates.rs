@@ -1,7 +1,9 @@
+mod support;
+
 use std::process::{Command, Output};
 fn launch(case: &str, raw: &str, json: bool) -> Output {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target/test-fixtures/surrogates")
+    let root = support::fixture_root()
+        .join("test-fixtures/surrogates")
         .join(case);
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(

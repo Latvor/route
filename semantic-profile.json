@@ -24,7 +24,7 @@
     },
     {
       "name": "router",
-      "globs": ["src/lib.rs", "src/prose_table.rs"]
+      "globs": ["src/lib.rs", "src/prose_table.rs", "src/manifest_path.rs"]
     },
     {
       "name": "value",
