@@ -111,6 +111,25 @@ class VerificationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify.measurement(json.dumps(sample), "expected", "digest")
 
+    def test_identities_require_scalar_tokens(self):
+        import verify
+
+        scalar = "value::tests::scalar_tokens_keep_strict_json_admission"
+        remaining = verify.REQUIRED - {scalar}
+
+        def log(names):
+            lines = [f"test {name} ... ok" for name in sorted(names, reverse=True)]
+            lines.append(
+                f"test result: ok. {len(lines)} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+            )
+            return ("\n".join(lines) + "\n").encode("utf-8")
+
+        for names in (remaining, remaining | {"unrelated_test"}):
+            with self.assertRaises(ValueError):
+                verify.identities(log(names))
+            complete = names | {scalar}
+            self.assertEqual(verify.identities(log(complete)), sorted(complete))
+
     def test_static_gates(self):
         self.policy()
         # A prohibited embedded-database dependency stops the policy step.

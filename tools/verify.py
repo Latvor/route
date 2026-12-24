@@ -85,6 +85,7 @@ value::surrogate_tests::string_units_keys_pairing_and_replacement_scalar_are_dis
 value::tests::container_fallback_indexes_keys_like_object_insert
 value::tests::container_fallback_keeps_scalar_and_syntax_validation
 value::tests::duplicate_keys_and_deep_containers_keep_previous_admission
+value::tests::scalar_tokens_keep_strict_json_admission
 wrong_prefix_and_no_observer_neighbors_keep_their_meaning
 """.split())
 OUTPUTS = ("route.exe", "examples/string_projection.exe", "examples/value_projection.exe")
