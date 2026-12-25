@@ -235,7 +235,7 @@ def identities(raw):
 def measurement(raw, commit, producer):
     report = json.loads(raw)
     if (report["commit"] != commit or report["producer"]["binary_sha256"] != producer
-            or not report["passed"] or report["budget_violations"]):
+            or report["passed"] is not True or report["budget_violations"] != []):
         raise ValueError("wrong measurement source, producer or budget violation")
     return report["summary"]
 

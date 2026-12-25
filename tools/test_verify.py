@@ -106,10 +106,27 @@ class VerificationTests(unittest.TestCase):
         for log in (b"", b"test result: ok. 1 passed; 0 failed; 0 ignored"):
             with self.assertRaises(ValueError):
                 verify.identities(log)
-        sample = {"commit": "other", "producer": {"binary_sha256": "digest"},
-                  "budget_violations": [], "passed": True}
-        with self.assertRaises(ValueError):
-            verify.measurement(json.dumps(sample), "expected", "digest")
+
+    def test_measurement_requires_explicit_success(self):
+        import verify
+
+        report = {
+            "commit": "expected", "producer": {"binary_sha256": "digest"},
+            "passed": True, "budget_violations": [], "summary": {"scc_count": 0},
+        }
+
+        def measure(**changes):
+            return verify.measurement(json.dumps(report | changes).encode(), "expected", "digest")
+
+        self.assertEqual(measure(), report["summary"])
+        for change in (
+            {"commit": "other"}, {"producer": {"binary_sha256": "other"}},
+            {"passed": False}, {"passed": "false"}, {"passed": 1},
+            {"budget_violations": ["over budget"]},
+            {"budget_violations": None}, {"budget_violations": {}},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                measure(**change)
 
     def test_identities_require_scalar_tokens(self):
         import verify
