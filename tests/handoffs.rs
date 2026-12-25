@@ -136,6 +136,55 @@ fn valid_object_handoffs_preserve_extensions_and_field_order() {
 }
 
 #[test]
+fn reference_assembler_switches_discovery_fallback_but_not_dispatch() {
+    use serde_json::json;
+
+    let fixture = Fixture::new("");
+    let write = |status: &str| {
+        let manifest = json!({"repo": "r", "families": [
+            {"id": "photo", "path": "photo.md", "layer": "alignment", "artifact_types": ["image/photo"]},
+            {"id": "a", "kind": "assembler", "status": status, "layer": "exploration",
+             "artifact_types": ["image/text"], "hand_offs": []}
+        ]});
+        std::fs::write(fixture.0.join("manifest.json"), manifest.to_string()).unwrap();
+    };
+    let run_json = |args: &[&str]| {
+        let output = fixture.run(args);
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+
+    write("reference");
+    let direct = run_json(&["--json", "--layer", "alignment"]);
+    assert_eq!(direct["limits"], json!([]));
+    assert_eq!(direct["assemblers"], json!([]));
+    assert_eq!(direct["observers"][0]["id"], "r/photo");
+    assert_eq!(direct["observers"][0]["named_by"], json!([]));
+
+    let included = run_json(&["--json", "--layer", "alignment", "--include-reference"]);
+    assert_eq!(included["limits"], json!([]));
+    assert_eq!(included["assemblers"][0]["id"], "r/a");
+    assert_eq!(included["observers"], json!([]));
+
+    let dispatch = [
+        "--layer",
+        "alignment",
+        "--include-reference",
+        "--dispatch-observer",
+        "r/photo",
+    ];
+    let receipt = run_json(&dispatch);
+    assert_eq!(receipt["completion"], "complete");
+    assert_eq!(receipt["observer"], direct["observers"][0]);
+
+    write("active");
+    let refused = fixture.run(&dispatch);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(refused.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("selected observer is not eligible"));
+}
+
+#[test]
 fn dispatch_requires_complete_manifests_and_an_active_observer() {
     let fixture = Fixture::new(r#"{"judge":"suite"}"#);
     let manifest = fixture.0.join("manifest.json");
