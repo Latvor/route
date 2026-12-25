@@ -185,6 +185,48 @@ fn reference_assembler_switches_discovery_fallback_but_not_dispatch() {
 }
 
 #[test]
+fn dispatch_rejects_distinct_families_with_the_same_qualified_key() {
+    use serde_json::json;
+
+    let fixture = Fixture::new("");
+    let select = |paths: &[&str]| {
+        let manifests: Vec<_> = paths.iter().map(|path| json!({"path": path})).collect();
+        let index = json!({"manifests": manifests});
+        std::fs::write(fixture.index(), index.to_string()).unwrap();
+    };
+    let first = json!({"repo": "a/b", "families": [
+        {"id": "c", "path": "first.md", "artifact_types": ["image"]}
+    ]});
+    std::fs::write(fixture.0.join("first.json"), first.to_string()).unwrap();
+    let write_second = |path: &str| {
+        let second = json!({"repo": "a", "families": [
+            {"id": "b/c", "path": path, "artifact_types": ["image"]},
+            {"id": "other", "path": "other.md", "artifact_types": ["image"]}
+        ]});
+        std::fs::write(fixture.0.join("second.json"), second.to_string()).unwrap();
+    };
+    write_second("second.md");
+
+    select(&["first.json"]);
+    check_dispatch(&fixture, "a/b/c", None);
+    select(&["second.json"]);
+    check_dispatch(&fixture, "a/b/c", None);
+    check_dispatch(&fixture, "a/other", None);
+
+    for paths in [["first.json", "second.json"], ["second.json", "first.json"]] {
+        select(&paths);
+        for id in ["a/b/c", "a/other"] {
+            check_dispatch(&fixture, id, Some((2, "duplicate family ID")));
+        }
+    }
+
+    // The colliding row's path is checked before its key.
+    select(&["first.json", "second.json"]);
+    write_second("/invalid");
+    check_dispatch(&fixture, "a/b/c", Some((2, "family path must be relative")));
+}
+
+#[test]
 fn dispatch_requires_complete_manifests_and_an_active_observer() {
     let fixture = Fixture::new(r#"{"judge":"suite"}"#);
     let manifest = fixture.0.join("manifest.json");
