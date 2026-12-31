@@ -1,4 +1,4 @@
-use crate::value::PyString;
+use crate::value::{PyString, Value as V};
 use std::{
     fs,
     path::{Component, Path, PathBuf},
@@ -17,7 +17,7 @@ pub(super) fn definition_path_end(path: &PyString) -> Result<usize> {
         .find(&path.slice(0..end))?
         .map_or(end, |m| m.start))
 }
-pub(super) fn clean(path: &Path) -> PathBuf {
+fn clean(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
         match part {
@@ -30,12 +30,62 @@ pub(super) fn clean(path: &Path) -> PathBuf {
     }
     out
 }
+pub(super) fn location(base: &Path, path: &PyString) -> PathBuf {
+    let path = PathBuf::from(path.to_os());
+    if path.is_absolute() {
+        path
+    } else {
+        clean(&base.join(path))
+    }
+}
+
+/// An index can name sibling directories for discovery, for example
+/// `"discovery_roots": ["../definitions"]`. Only the index can grant this
+/// access. Dispatch always uses the original manifest root.
+pub(super) fn family_path(
+    root: &Path,
+    path: &PyString,
+    extra: Option<&V>,
+) -> Result<(PathBuf, PathBuf)> {
+    if let Some(roots) = extra
+        && path.starts_scalar("../")
+    {
+        let parent = root.parent().ok_or("missing discovery parent")?;
+        for dir in roots.as_array().ok_or("discovery_roots must be an array")? {
+            let name = dir
+                .as_str()
+                .and_then(|s| s.strip_prefix("../"))
+                .ok_or("expected a sibling discovery directory")?;
+            if name.split('/').any(|part| {
+                matches!(part, "" | "." | "..") || part.contains(['\\', ':', '#', '\0'])
+            }) {
+                return Err("invalid discovery directory".into());
+            }
+            let prefix = format!("../{name}/");
+            if path.starts_scalar(&prefix) {
+                let base = resolve(parent, &name.into())?;
+                let canonical = fs::canonicalize(parent).map_err(|e| e.to_string())?;
+                let expected = name.split('/').fold(canonical, |p, part| p.join(part));
+                if !base.is_dir() || fs::canonicalize(&base).map_err(|e| e.to_string())? != expected
+                {
+                    return Err("discovery directory must not redirect".into());
+                }
+                let member = path.slice(prefix.chars().count()..path.len());
+                admit_definition(&base, &member)?;
+                let file = resolve(&base, &member)?;
+                return Ok((base, file));
+            }
+        }
+    }
+    Ok((root.to_owned(), resolve(root, path)?))
+}
+
 fn has_drive_prefix(pts: &[u32]) -> bool {
     pts.len() >= 2
         && u8::try_from(pts[0]).is_ok_and(|b| b.is_ascii_alphabetic())
         && pts[1] == u32::from(b':')
 }
-pub(super) fn resolve(root: &Path, rel: &PyString) -> Result<PathBuf> {
+fn resolve(root: &Path, rel: &PyString) -> Result<PathBuf> {
     if rel.points().contains(&0) {
         return Err("family path contains embedded NUL".into());
     }

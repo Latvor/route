@@ -26,6 +26,134 @@ fn configured_empty_index_is_a_routing_result() {
     assert!(result.get("layer").unwrap().is_null());
     assert!(result.get("limits").is_some());
 }
+
+#[test]
+fn index_selection_is_lazy_and_relative_to_the_executable() {
+    use std::fs;
+    use std::path::Path;
+
+    let root = std::path::absolute(support::fixture_root())
+        .unwrap()
+        .join("test-fixtures")
+        .join(format!("route install {}", std::process::id()));
+    let bin = root.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let exe = bin.join(format!("route{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_route"), &exe).unwrap();
+    let config = bin.join("machine-paths.conf");
+    let index = root.join("artifact index.json");
+    fs::write(&index, r#"{"manifests":[]}"#).unwrap();
+    let invoke = |env_index: Option<&Path>, explicit: Option<&Path>| {
+        let mut cmd = Command::new(&exe);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        cmd.current_dir(&root)
+            .env_remove("ROUTE_INDEX")
+            .args(["image", "--json"]);
+        if let Some(path) = env_index {
+            cmd.env("ROUTE_INDEX", path);
+        }
+        if let Some(path) = explicit {
+            cmd.arg("--index").arg(path);
+        }
+        cmd.output().unwrap()
+    };
+    let missing = invoke(None, None);
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(missing.stdout.is_empty());
+
+    let body = serde_json::json!({"ROUTE_INDEX": index});
+    fs::write(&config, format!("\u{feff}{body}")).unwrap();
+    let configured = invoke(None, None);
+    assert!(configured.status.success(), "{configured:?}");
+    let result: serde_json::Value = serde_json::from_slice(&configured.stdout).unwrap();
+    assert_eq!(result["index"], index.to_str().unwrap().replace('\\', "/"));
+
+    fs::write(&config, "invalid config").unwrap();
+    let bad = invoke(None, None);
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(bad.stdout.is_empty());
+    assert!(
+        String::from_utf8(bad.stderr)
+            .unwrap()
+            .contains("machine-paths.conf")
+    );
+    for output in [
+        invoke(Some(&index), None),
+        invoke(Some(&root.join("missing")), Some(&index)),
+    ] {
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, configured.stdout);
+        assert!(output.stderr.is_empty());
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn only_indexed_siblings_are_readable_for_discovery_and_never_dispatch() {
+    use std::fs;
+
+    let root = support::fixture_root().join("test-fixtures/peer-definitions");
+    fs::create_dir_all(root.join("observers")).unwrap();
+    fs::create_dir_all(root.join("definitions/audio")).unwrap();
+    let file = root.join("definitions/audio/voice.txt");
+    fs::write(&file, "voice").unwrap();
+    let index = root.join("index.json");
+    let manifest = root.join("observers/manifest.json");
+    let index = index.to_str().unwrap();
+    let entry = "observers/manifest.json";
+    let allowed = "../definitions/audio";
+    let write_family = |path: &str| {
+        let data = serde_json::json!({
+            "repo":"fixture", "root":".", "discovery_roots":[allowed],
+            "families":[{"id":"voice", "kind":"observer", "artifact_types":["sound"], "path":path}]
+        });
+        fs::write(&manifest, data.to_string()).unwrap();
+    };
+    let route = || artifact_route::route("sound", None, index, false);
+    write_family("../definitions/audio/voice.txt#heading");
+    fs::write(
+        index,
+        serde_json::json!({"manifests":[{"path":entry}]}).to_string(),
+    )
+    .unwrap();
+    assert!(route().unwrap_err().contains("escapes manifest root"));
+
+    let declaration =
+        serde_json::json!({"manifests":[{"path":entry, "discovery_roots":[allowed]}]});
+    fs::write(index, declaration.to_string()).unwrap();
+    let result = route().unwrap();
+    let expected = std::path::absolute(file).unwrap();
+    let observed = result["observers"].as_array().unwrap();
+    assert_eq!(
+        observed[0]["path"].as_str().unwrap(),
+        expected.to_str().unwrap().replace('\\', "/")
+    );
+    assert!(
+        artifact_route::dispatch_observer(
+            &"sound".into(),
+            None,
+            &index.into(),
+            &"fixture/voice".into()
+        )
+        .unwrap_err()
+        .contains("escapes manifest root")
+    );
+    for denied in [
+        "../definitions/other.txt",
+        "../definitions/audio/../other.txt",
+        "../definitions/audio-other/voice.txt",
+        "../definitions/audio/sub/X:other.txt",
+        "../../elsewhere.txt",
+    ] {
+        write_family(denied);
+        assert!(route().is_err(), "{denied}");
+    }
+}
+
 #[test]
 fn slash_prefix_is_not_a_string_prefix() {
     assert!(artifact_route::matches("image/photo", "image"));

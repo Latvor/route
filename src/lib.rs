@@ -3,7 +3,7 @@ mod manifest_path;
 mod prose_table;
 pub mod pystring;
 pub mod value;
-use manifest_path::{admit_definition, clean, definition_path_end, resolve, slash};
+use manifest_path::{admit_definition, definition_path_end, family_path, location, slash};
 use std::{
     collections::BTreeSet,
     fs,
@@ -124,7 +124,7 @@ struct Observers {
 
 fn load_families(
     index: &PyString,
-    require_unique_families: bool,
+    dispatch: bool,
     limits: &mut Vec<PyString>,
 ) -> Result<Vec<Family>> {
     let index_os = index.to_os();
@@ -143,12 +143,7 @@ fn load_families(
         let path = entry["path"]
             .as_pystr()
             .ok_or("manifest entry path must be a string")?;
-        let path = path.to_os();
-        let mp = if Path::new(&path).is_absolute() {
-            PathBuf::from(&path)
-        } else {
-            clean(&base.join(&path))
-        };
+        let mp = location(base, path);
         let manifest = match load(&mp) {
             Ok(v) => v,
             Err(e) => {
@@ -181,16 +176,16 @@ fn load_families(
             "repo",
             default(&entry, "repo", json!("?")),
         ));
-        let root = default(&manifest, "root", json!("."));
-        let root = root
-            .as_pystr()
-            .ok_or("manifest root must be string")?
-            .to_os();
-        let root = Path::new(&root);
-        let root = if root.is_absolute() {
-            root.to_owned()
+        let folder = mp.parent().ok_or("manifest parent missing")?;
+        let declared = default(&manifest, "root", json!("."));
+        let root = location(
+            folder,
+            declared.as_pystr().ok_or("manifest root must be string")?,
+        );
+        let discovery_roots = if dispatch || root != folder {
+            None
         } else {
-            clean(&mp.parent().ok_or("manifest parent missing")?.join(root))
+            entry.get("discovery_roots")
         };
         for mut f in entries.iter().cloned() {
             if f.as_object().is_none() {
@@ -204,20 +199,22 @@ fn load_families(
                 continue;
             };
             let key = PyString::format("{}/{}", &[repo.clone(), id.clone()]);
-            f["_path"] = json!(slash(&resolve(
+            let (family_root, file) = family_path(
                 &root,
-                f["path"].as_pystr().unwrap_or(&PyString::default())
-            )?));
+                f["path"].as_pystr().unwrap_or(&PyString::default()),
+                discovery_roots,
+            )?;
+            f["_path"] = json!(slash(&file));
             if let Some(&i) = position.get(&key) {
-                if require_unique_families {
+                if dispatch {
                     return Err("manifest declares a duplicate family ID".into());
                 }
                 let (_, old_root, old) = &mut families[i];
-                *old_root = root.clone();
+                *old_root = family_root;
                 *old = f
             } else {
                 position.insert(key.clone(), families.len());
-                families.push((key, root.clone(), f))
+                families.push((key, family_root, f))
             }
         }
     }

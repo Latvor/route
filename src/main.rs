@@ -1,4 +1,5 @@
 use artifact_route::pystring::PyString;
+use machine_config::{EnvPolicy, MachinePaths};
 use std::env;
 use std::io::Write;
 
@@ -11,10 +12,20 @@ struct RouteArgs {
     dispatch: Option<PyString>,
 }
 
-fn parse_args(
-    mut args: impl Iterator<Item = PyString>,
-    mut index: Option<PyString>,
-) -> Result<Option<RouteArgs>, String> {
+fn default_index() -> Result<PyString, String> {
+    if let Some(path) = env::var_os("ROUTE_INDEX") {
+        return Ok(PyString::from_os(&path));
+    }
+    let exe = env::current_exe().map_err(|e| e.to_string())?;
+    let path = MachinePaths::load_adjacent_to(&exe, true)
+        .and_then(|paths| paths.get_absolute_path("ROUTE_INDEX", EnvPolicy::FileOnly))
+        .map_err(|_| "cannot read ROUTE_INDEX from machine-paths.conf")?
+        .ok_or("select --index or ROUTE_INDEX")?;
+    Ok(PyString::from_os(path.as_os_str()))
+}
+
+fn parse_args(mut args: impl Iterator<Item = PyString>) -> Result<Option<RouteArgs>, String> {
+    let mut index = None;
     let mut typ = None;
     let mut layer = None;
     let mut reference = false;
@@ -84,7 +95,10 @@ fn parse_args(
     }) {
         return Err("invalid layer".into());
     }
-    let index = index.ok_or("select --index or ROUTE_INDEX")?;
+    let index = match index {
+        Some(path) => path,
+        None => default_index()?,
+    };
     Ok(Some(RouteArgs {
         typ,
         layer,
@@ -97,7 +111,6 @@ fn parse_args(
 
 fn run() -> Result<(), String> {
     let args = env::args_os().skip(1).map(|arg| PyString::from_os(&arg));
-    let default_index = env::var_os("ROUTE_INDEX").map(|path| PyString::from_os(&path));
     let Some(RouteArgs {
         typ,
         layer,
@@ -105,10 +118,10 @@ fn run() -> Result<(), String> {
         reference,
         json,
         dispatch,
-    }) = parse_args(args, default_index)?
+    }) = parse_args(args)?
     else {
         println!(
-            "route TYPE [--index INDEX | ROUTE_INDEX] [--layer LAYER] [--include-reference] [--json | --dispatch-observer ID]"
+            "route TYPE [--index INDEX] [--layer LAYER] [--include-reference] [--json | --dispatch-observer ID]\nIndex precedence: --index, ROUTE_INDEX in the environment, then ROUTE_INDEX in machine-paths.conf beside the executable."
         );
         return Ok(());
     };
