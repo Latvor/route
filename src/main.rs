@@ -1,4 +1,5 @@
 use artifact_route::pystring::PyString;
+use artifact_route::value::Value;
 use machine_config::{EnvPolicy, MachinePaths};
 use std::env;
 use std::io::Write;
@@ -109,6 +110,22 @@ fn parse_args(mut args: impl Iterator<Item = PyString>) -> Result<Option<RouteAr
     }))
 }
 
+fn render(result: &Value, json: bool) -> Result<String, String> {
+    const ENCODING_ERROR: &str = "UnicodeEncodeError: utf-8 cannot encode isolated surrogate";
+    if json {
+        if result.has_lone() {
+            return Err(ENCODING_ERROR.into());
+        }
+        Ok(result.pretty(false))
+    } else {
+        let text = artifact_route::text(result);
+        if text.has_lone() {
+            return Err(ENCODING_ERROR.into());
+        }
+        Ok(text.to_string())
+    }
+}
+
 fn run() -> Result<(), String> {
     let args = env::args_os().skip(1).map(|arg| PyString::from_os(&arg));
     let Some(RouteArgs {
@@ -131,18 +148,7 @@ fn run() -> Result<(), String> {
     } else {
         artifact_route::route_points(&typ, layer, &index, reference)?
     };
-    let output = if json || dispatch.is_some() {
-        if r.has_lone() {
-            return Err("UnicodeEncodeError: utf-8 cannot encode isolated surrogate".into());
-        }
-        r.pretty(false)
-    } else {
-        let text = artifact_route::text(&r);
-        if text.has_lone() {
-            return Err("UnicodeEncodeError: utf-8 cannot encode isolated surrogate".into());
-        }
-        text.to_string()
-    };
+    let output = render(&r, json || dispatch.is_some())?;
     let output = format!("{output}\n");
     #[cfg(windows)]
     let output = output.replace("\r\n", "\n").replace('\n', "\r\n");
