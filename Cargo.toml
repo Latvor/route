@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 machine-config = { git = "https://github.com/Latvor/machine-tools.git", rev = "72f70d33e0d90979056c7cd34f361f60aa24f33c", default-features = false }
-python-codepoints = { git = "https://github.com/Latvor/python-codepoints.git", rev = "615682722c2578af19974f71b6dba534f3d2d3c2" }
+python-codepoints = { git = "https://github.com/Latvor/python-codepoints", rev = "bff515d81aaa6782a355dc8da607dfcd83e4f5a2" }
 serde_json = "=1.0.149"
 fancy-regex = "=0.17.0"
 
